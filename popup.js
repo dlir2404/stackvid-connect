@@ -99,7 +99,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       guardEl.textContent = session.ticketGuard ? 'Sẵn sàng' : 'Chưa có';
       guardEl.className = `v ${session.ticketGuard ? 'ok' : 'warn'}`;
       guardEl.title = session.ticketGuard ? '' : 'Tải lại trang TikTok để bắt (cần cho Xoá lượt thích / đã lưu)';
-      valTimeEl.textContent = timeStr;
+      valTimeEl.textContent = `Bắt lúc ${timeStr}.`;
     } else {
       document.getElementById('status-badge').className = 'tag warn';
       statusTextEl.textContent = 'Đang chờ phiên';
@@ -108,7 +108,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       valOdinEl.textContent = '—';
       valCookiesEl.textContent = '0';
       valMsTokenEl.textContent = '—';
-      valTimeEl.textContent = '—';
+      valTimeEl.textContent = '';
       document.getElementById('val-guard').textContent = '—';
       document.getElementById('val-guard').className = 'v';
     }
