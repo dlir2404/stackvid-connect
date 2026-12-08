@@ -8,7 +8,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // DOM Elements
   const targetDomainEl = document.getElementById('target-domain');
-  const statusDotEl = document.getElementById('status-dot');
   const statusTextEl = document.getElementById('status-text');
   const statusTipEl = document.getElementById('status-tip');
   const valOdinEl = document.getElementById('val-odin');
@@ -41,7 +40,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   btnToggleKey.addEventListener('click', () => {
     const isPass = inputApiKey.type === 'password';
     inputApiKey.type = isPass ? 'text' : 'password';
-    btnToggleKey.textContent = isPass ? '🔒' : '👁';
+    btnToggleKey.style.color = isPass ? 'var(--fg)' : '';
   });
 
   // Load saved gateway settings
@@ -84,10 +83,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const http = session?.http;
 
     if (http) {
-      statusDotEl.className = 'dot dot-ready';
-      statusTextEl.className = 'status-text ready';
-      statusTextEl.textContent = 'READY';
-      statusTipEl.textContent = 'Đã bắt được phiên làm việc hợp lệ. Sẵn sàng copy hoặc đẩy vào StackVid.';
+      document.getElementById('status-badge').className = 'tag ok';
+      statusTextEl.textContent = 'Đã bắt được phiên';
+      statusTipEl.textContent = 'Sẵn sàng kết nối vào StackVid.';
 
       const odin = http.params?.odinId || '—';
       const cookieCount = Object.keys(http.cookies || {}).length;
@@ -95,19 +93,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       const timeStr = http.timestamp ? formatTime(http.timestamp) : 'Vừa xong';
 
       valOdinEl.textContent = odin;
-      valCookiesEl.textContent = `${cookieCount} mục`;
-      valMsTokenEl.textContent = msToken ? '✓ Có' : 'Không';
+      valCookiesEl.textContent = String(cookieCount);
+      valMsTokenEl.textContent = msToken ? 'Có' : 'Không';
+      const guardEl = document.getElementById('val-guard');
+      guardEl.textContent = session.ticketGuard ? 'Sẵn sàng' : 'Chưa có';
+      guardEl.className = `v ${session.ticketGuard ? 'ok' : 'warn'}`;
+      guardEl.title = session.ticketGuard ? '' : 'Tải lại trang TikTok để bắt (cần cho Xoá lượt thích / đã lưu)';
       valTimeEl.textContent = timeStr;
     } else {
-      statusDotEl.className = 'dot dot-waiting';
-      statusTextEl.className = 'status-text waiting';
-      statusTextEl.textContent = 'ĐANG CHỜ';
-      statusTipEl.textContent = `Mở tab ${activeDomain} và thực hiện thao tác duyệt để bắt session.`;
+      document.getElementById('status-badge').className = 'tag warn';
+      statusTextEl.textContent = 'Đang chờ phiên';
+      statusTipEl.textContent = `Mở tab ${activeDomain}, lướt vài video hoặc mở trang cá nhân để bắt phiên.`;
 
       valOdinEl.textContent = '—';
       valCookiesEl.textContent = '0';
       valMsTokenEl.textContent = '—';
       valTimeEl.textContent = '—';
+      document.getElementById('val-guard').textContent = '—';
+      document.getElementById('val-guard').className = 'v';
     }
   }
 
@@ -123,31 +126,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 4. Copy Actions
   btnCopyJson.addEventListener('click', async () => {
     if (!activeSession || !activeSession.http) {
-      flashButton(btnCopyJson, btnCopyJsonText, 'CHƯA CÓ SESSION!', false);
+      flashButton(btnCopyJson, btnCopyJsonText, 'Chưa có phiên', false);
       return;
     }
 
     try {
       const text = JSON.stringify(activeSession, null, 2);
       await navigator.clipboard.writeText(text);
-      flashButton(btnCopyJson, btnCopyJsonText, '✓ COPIED JSON!', true);
+      flashButton(btnCopyJson, btnCopyJsonText, 'Đã copy', true);
     } catch (err) {
-      flashButton(btnCopyJson, btnCopyJsonText, 'LỖI COPY!', false);
+      flashButton(btnCopyJson, btnCopyJsonText, 'Lỗi copy', false);
     }
   });
 
   btnCopyCookies.addEventListener('click', async () => {
     const raw = activeSession?.http?.headers?.Cookie || activeSession?.http?.headers?.cookie || '';
     if (!raw) {
-      flashButton(btnCopyCookies, btnCopyCookiesText, 'CHƯA CÓ COOKIES!', false);
+      flashButton(btnCopyCookies, btnCopyCookiesText, 'Chưa có cookie', false);
       return;
     }
 
     try {
       await navigator.clipboard.writeText(raw);
-      flashButton(btnCopyCookies, btnCopyCookiesText, '✓ COPIED RAW COOKIES!', true);
+      flashButton(btnCopyCookies, btnCopyCookiesText, 'Đã copy', true);
     } catch (err) {
-      flashButton(btnCopyCookies, btnCopyCookiesText, 'LỖI COPY!', false);
+      flashButton(btnCopyCookies, btnCopyCookiesText, 'Lỗi copy', false);
     }
   });
 
@@ -167,7 +170,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.runtime.sendMessage({ type: 'CLEAR_SESSION', domain: activeDomain }, () => {
       activeSession = null;
       renderSession(null);
-      syncStatusEl.textContent = 'Đã xóa bộ nhớ tạm.';
+      syncStatusEl.textContent = 'Đã xoá phiên đã bắt. Lướt lại TikTok để bắt phiên mới.';
       syncStatusEl.className = 'sync-status';
       setTimeout(() => {
         syncStatusEl.textContent = '';
@@ -181,7 +184,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const apiKey = inputApiKey.value.trim();
 
     if (!apiKey) {
-      syncStatusEl.textContent = '✕ Vui lòng nhập API Key (tk_live_...)';
+      syncStatusEl.textContent = 'Nhập API key của bạn (trang Khóa API trên StackVid).';
       syncStatusEl.className = 'sync-status error';
       inputApiKey.focus();
       return;
@@ -193,10 +196,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       savedApiKey: apiKey,
     });
 
-    syncStatusEl.textContent = '⏳ Đang kết nối kênh vào StackVid...';
+    syncStatusEl.textContent = 'Đang kết nối…';
     syncStatusEl.className = 'sync-status';
     btnSyncGateway.disabled = true;
-    btnSyncText.textContent = 'ĐANG XỬ LÝ...';
+    btnSyncText.textContent = 'Đang kết nối…';
 
     chrome.runtime.sendMessage(
       {
@@ -207,13 +210,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       (res) => {
         btnSyncGateway.disabled = false;
-        btnSyncText.textContent = '⚡ THÊM KÊNH VÀO TÀI KHOẢN';
+        btnSyncText.textContent = 'Kết nối kênh vào StackVid';
 
         if (res?.success) {
-          syncStatusEl.textContent = `✓ ${res.message || 'Đã thêm kênh vào tài khoản thành công!'}`;
+          const extra = activeDomain === 'tiktok.com' && !res.hasTicketGuard ? ' Chưa có dữ liệu ký thao tác: tải lại trang TikTok rồi bấm lại để dùng được Xoá lượt thích / đã lưu.' : '';
+          syncStatusEl.textContent = (res.message || 'Đã kết nối.') + extra;
           syncStatusEl.className = 'sync-status success';
         } else {
-          syncStatusEl.textContent = `✕ Thất bại: ${res?.error || 'Lỗi không xác định'}`;
+          syncStatusEl.textContent = `Không kết nối được: ${res?.error || 'lỗi không xác định'}`;
           syncStatusEl.className = 'sync-status error';
         }
       }

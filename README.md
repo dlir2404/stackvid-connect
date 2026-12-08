@@ -52,6 +52,14 @@
 
 ---
 
+## Kết nối lại & ký thao tác (v1.1.0)
+
+* **Kết nối lại = bấm lại đúng nút "Kết nối kênh vào StackVid".** Nếu tài khoản TikTok đó đã có trong StackVid (cùng @handle), server cập nhật phiên mới cho đúng kênh đó thay vì tạo kênh mới. Không còn ghi đè nhầm sang kênh khác khi tài khoản có nhiều kênh.
+* **Ký thao tác (ticket-guard).** Một số thao tác TikTok (bỏ thích, bỏ lưu…) cần chữ ký `tt-ticket-guard`. Extension đọc khoá ký mà TikTok lưu trong localStorage (`security-sdk/s_sdk_crypt_sdk`) và bắt `ticket` từ response `/passport/token/beat/web/` khi trang tải, rồi gửi kèm phiên. Dòng **Ký thao tác** hiện *Sẵn sàng* khi đủ; nếu *Chưa có*, tải lại trang TikTok rồi bấm kết nối lại.
+* **Chỉ phiên đã đăng nhập được tính.** Tab TikTok chưa đăng nhập (khách) không còn hiện "Đã bắt được phiên".
+
+---
+
 ## ⚠️ Lưu Ý Quan Trọng: Duy Trì Phiên & Quản Lý Đa Tài Khoản
 
 * **Tuyệt đối KHÔNG bấm Đăng xuất (Log out) trên web TikTok sau khi kết nối:**

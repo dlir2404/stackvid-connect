@@ -48,6 +48,45 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
 );
 
 /**
+ * TikTok's ticket-guard ticket.
+ *
+ * Unlike, unsave and other protected TikTok actions need a tt-ticket-guard header: an ECDSA
+ * signature over `ticket=<ticket>&path=<path>&timestamp=<s>` made with a key the TikTok page keeps
+ * in localStorage (read by content.js). The ticket itself arrives in the
+ * `tt-ticket-guard-server-data` response header of /passport/token/beat/web/, which the page calls
+ * when it loads. With the key and the ticket the server can sign those actions itself.
+ */
+chrome.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    try {
+      const h = (details.responseHeaders || []).find((x) => x.name.toLowerCase() === 'tt-ticket-guard-server-data');
+      if (!h || !h.value) return;
+      const data = JSON.parse(atob(h.value));
+      const t = data && data.tickets && data.tickets[0];
+      if (!t || !t.ticket || !t.ts_sign) return;
+      const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
+      session.ticketGuard = {
+        ...(session.ticketGuard || {}),
+        ticket: t.ticket,
+        tsSign: t.ts_sign,
+        ticketCapturedAt: new Date().toISOString(),
+        uid: currentTikTokUid(session),
+      };
+      persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
+    } catch (err) {
+      console.warn('Could not read the ticket-guard ticket:', err);
+    }
+  },
+  { urls: ['*://*.tiktok.com/*'] },
+  ['responseHeaders', 'extraHeaders']
+);
+
+/** The TikTok user id of the captured session, if any. */
+function currentTikTokUid(session) {
+  return (session && session.http && session.http.params && session.http.params.odinId) || null;
+}
+
+/**
  * Inspect request headers and determine if it qualifies as a target session
  */
 async function processRequestHeaders(details) {
@@ -92,11 +131,12 @@ async function processRequestHeaders(details) {
     */
     const resolvedUserId = resolveTikTokUserId(parsedParams, parsedCookies, cookieHeader);
     const hasSessionId = parsedCookies.sessionid || cookieHeader.includes('sessionid=');
-    const hasMsToken = parsedParams.msToken || parsedCookies.msToken || cookieHeader.includes('msToken');
-    const hasDeviceId = parsedParams.device_id || parsedCookies.device_id;
 
     // Must be an API request or have strong credential markers
-    if (resolvedUserId && ((hasMsToken || hasDeviceId) || hasSessionId)) {
+    // Logged in means a sessionid cookie. A guest browsing TikTok also carries a numeric id,
+    // msToken and device_id, so without this check a logged-out tab showed "session captured"
+    // and connecting made a channel that could do nothing (seen 09/12/2026).
+    if (resolvedUserId && hasSessionId) {
       isMatch = true;
       // Written into params so the saved session always carries it, wherever it was found.
       // The server resolves it too, but a session that leaves here complete needs no rescue.
@@ -206,7 +246,16 @@ function broadcastSessionUpdate(domain, sessionData) {
  */
 function formatForExport(sessionData) {
   if (!sessionData || !sessionData.http) return null;
+  const tg = sessionData.ticketGuard;
+  const uid = currentTikTokUid(sessionData);
+  // Sent only when it is whole and belongs to this session's account: a key or ticket from
+  // another login makes TikTok refuse every signed action (guard result 1003).
+  const ticketGuard =
+    tg && tg.privateKeyPem && tg.ticket && tg.tsSign && (!tg.uid || !uid || tg.uid === uid)
+      ? { privateKeyPem: tg.privateKeyPem, ticket: tg.ticket, tsSign: tg.tsSign, capturedAt: tg.ticketCapturedAt || tg.keyCapturedAt }
+      : undefined;
   return {
+    ...(ticketGuard ? { ticketGuard } : {}),
     http: {
       type: sessionData.http.type,
       url: sessionData.http.url,
@@ -318,6 +367,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'TICKET_GUARD_KEYS') {
+    const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
+    const prev = session.ticketGuard || {};
+    if (message.privateKeyPem && message.privateKeyPem !== prev.privateKeyPem) {
+      session.ticketGuard = {
+        ...prev,
+        privateKeyPem: message.privateKeyPem,
+        // The ts_sign stored with the key; the ticket comes from the beat response.
+        tsSign: prev.tsSign || message.tsSign || undefined,
+        keyCapturedAt: new Date().toISOString(),
+        uid: prev.uid || currentTikTokUid(session),
+      };
+      persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
+    }
+    sendResponse({ success: true });
+    return true;
+  }
+
   if (message.type === 'SYNC_TO_GATEWAY') {
     handleSyncToGateway(message.gatewayUrl, message.apiKey, message.domain)
       .then((res) => sendResponse(res))
@@ -362,9 +429,12 @@ async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
     const handle = data.identifier ? ` (${data.identifier})` : '';
     return {
       success: true,
-      action: 'created',
+      action: data.reconnected ? 'reconnected' : 'created',
       data,
-      message: `Đã thêm kênh "${data.name}"${handle} vào tài khoản thành công!`,
+      hasTicketGuard: Boolean(session.ticketGuard),
+      message: data.reconnected
+        ? `Đã cập nhật phiên mới cho kênh "${data.name}"${handle}.`
+        : `Đã thêm kênh "${data.name}"${handle} vào tài khoản.`,
     };
   }
 
@@ -372,56 +442,9 @@ async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
     throw new Error('API Key không hợp lệ hoặc đã bị vô hiệu hóa.');
   }
 
-  // 2. If 409 Conflict (channel name or account already exists for user), update its session!
-  if (createRes.status === 409) {
-    try {
-      const listRes = await fetch(channelsUrl, {
-        headers: { 'X-API-Key': cleanApiKey },
-      });
-
-      if (listRes.ok) {
-        const channels = await listRes.json();
-        const odinId = session.http.params?.odinId;
-
-        // Find existing channel matching this account or fallback to first TikTok channel
-        const matched =
-          channels.find((c) => {
-            if (c.platform !== 'TIKTOK') return false;
-            if (odinId && JSON.stringify(c.credentials || '').includes(odinId)) return true;
-            return false;
-          }) ||
-          channels.find((c) => c.platform === 'TIKTOK') ||
-          channels[0];
-
-        if (matched) {
-          const patchRes = await fetch(`${channelsUrl}/${matched.id}`, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-API-Key': cleanApiKey,
-            },
-            body: JSON.stringify({
-              credentials: session,
-              status: 'ACTIVE',
-            }),
-          });
-
-          if (patchRes.ok) {
-            const updated = await patchRes.json();
-            const handle = updated.identifier ? ` (${updated.identifier})` : '';
-            return {
-              success: true,
-              action: 'updated',
-              data: updated,
-              message: `Đã cập nhật session mới nhất cho kênh "${updated.name}"${handle}!`,
-            };
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Fallback update channel failed:', err);
-    }
-  }
+  // The server recognises a reconnect of the same TikTok account itself (it updates that
+  // channel). A 409 now means another channel already has this name: say so rather than
+  // overwrite whichever channel happens to come first, which is what this branch used to do.
 
   const errText = await createRes.text();
   try {
