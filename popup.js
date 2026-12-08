@@ -233,4 +233,43 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
   });
+
+  // 8. Version and update check (update.js in the background)
+  const current = chrome.runtime.getManifest().version;
+  document.getElementById('version').textContent = `v${current}`;
+  const updateEl = document.getElementById('update');
+  const btnCheckUpdate = document.getElementById('btn-check-update');
+
+  function showUpdate(state) {
+    const latest = state && state.latest;
+    const newer = latest && compareVersion(latest.version, current) > 0;
+    updateEl.hidden = !newer;
+    if (newer) {
+      document.getElementById('update-version').textContent = `v${latest.version}`;
+      document.getElementById('update-current').textContent = `v${current}`;
+      document.getElementById('update-download').href = latest.download || latest.url;
+    }
+    return { newer, latest };
+  }
+  function compareVersion(a, b) {
+    const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    return 0;
+  }
+
+  chrome.runtime.sendMessage({ type: 'sv:checkUpdate', force: false }, (res) => showUpdate(res && res.state));
+
+  btnCheckUpdate.addEventListener('click', () => {
+    btnCheckUpdate.textContent = 'Đang kiểm tra…';
+    chrome.runtime.sendMessage({ type: 'sv:checkUpdate', force: true }, (res) => {
+      const { newer, latest } = showUpdate(res && res.state);
+      btnCheckUpdate.textContent = newer
+        ? `Có bản v${latest.version}`
+        : latest
+          ? `Đang là bản mới nhất`
+          : 'Không kiểm tra được';
+      setTimeout(() => (btnCheckUpdate.textContent = 'Kiểm tra bản mới'), 3000);
+    });
+  });
 });

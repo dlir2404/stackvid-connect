@@ -46,10 +46,39 @@
     }
   }
 
+  /**
+   * Every localStorage entry of the TikTok page, for diagnosing signed actions without asking the
+   * user to capture again: short values as they are, long ones as their size only.
+   */
+  const LS_VALUE_LIMIT = 4000;
+  function readLocalStorageSnapshot() {
+    const out = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        const v = localStorage.getItem(k) || '';
+        out[k] = v.length <= LS_VALUE_LIMIT ? v : `<${v.length} ký tự>`;
+      }
+    } catch (e) { /* storage blocked */ }
+    // Keep the whole snapshot well under the API's 2 MB body limit: largest values go first.
+    const LS_TOTAL_LIMIT = 500000;
+    let total = Object.values(out).reduce((n, v) => n + v.length, 0);
+    if (total > LS_TOTAL_LIMIT) {
+      for (const k of Object.keys(out).sort((a, b) => out[b].length - out[a].length)) {
+        if (total <= LS_TOTAL_LIMIT) break;
+        if (out[k].startsWith('<')) continue;
+        total -= out[k].length;
+        out[k] = `<${out[k].length} ký tự>`;
+      }
+    }
+    return out;
+  }
+
   function sendTicketGuardKey() {
     if (!isTikTok) return;
-    const key = readTicketGuardKey();
-    if (key) chrome.runtime.sendMessage({ type: 'TICKET_GUARD_KEYS', ...key }).catch(() => {});
+    const key = readTicketGuardKey() || {};
+    chrome.runtime.sendMessage({ type: 'TICKET_GUARD_KEYS', ...key, localStorage: readLocalStorageSnapshot() }).catch(() => {});
   }
   sendTicketGuardKey();
   // The SDK writes the key a moment after load on a fresh login.

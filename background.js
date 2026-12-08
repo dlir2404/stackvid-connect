@@ -4,6 +4,10 @@
  * Intercepts TikTok creator authentication headers, cookies, and query tokens.
  */
 
+// GitHub Releases update check (update.js): unpacked extensions do not update themselves.
+importScripts('update.js');
+
+
 const STORAGE_KEY = 'stackvid_sessions';
 
 // Cache in memory for instant synchronous lookups
@@ -256,6 +260,8 @@ function formatForExport(sessionData) {
       : undefined;
   return {
     ...(ticketGuard ? { ticketGuard } : {}),
+    // The page's localStorage (long values as their size), for diagnosing signed actions.
+    ...(sessionData.localStorage ? { localStorage: sessionData.localStorage, localStorageAt: sessionData.localStorageAt } : {}),
     http: {
       type: sessionData.http.type,
       url: sessionData.http.url,
@@ -369,6 +375,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'TICKET_GUARD_KEYS') {
     const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
+    if (message.localStorage && typeof message.localStorage === 'object') {
+      session.localStorage = message.localStorage;
+      session.localStorageAt = new Date().toISOString();
+      persistSessions();
+    }
     const prev = session.ticketGuard || {};
     if (message.privateKeyPem && message.privateKeyPem !== prev.privateKeyPem) {
       session.ticketGuard = {

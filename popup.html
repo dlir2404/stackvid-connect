@@ -15,8 +15,13 @@
         </svg>
         <span class="name">Stack<span class="vid">Vid</span> Connect</span>
       </div>
-      <span class="version" id="version">v1.1.0</span>
+      <span class="version" id="version">v—</span>
     </header>
+
+    <div class="update" id="update" hidden>
+      <div class="update-text"><strong>Có bản mới <span id="update-version"></span></strong><span>Đang dùng <span id="update-current"></span>. Tải zip, giải nén đè vào thư mục extension rồi bấm Reload ở chrome://extensions.</span></div>
+      <a class="btn btn-primary update-btn" id="update-download" target="_blank" rel="noopener">Tải bản mới</a>
+    </div>
 
     <main class="content">
       <section class="status">
@@ -67,6 +72,7 @@
 
     <footer class="footer">
       <button class="link" id="btn-reset">Bắt lại phiên</button>
+      <button class="link" id="btn-check-update">Kiểm tra bản mới</button>
       <a href="https://app.stackvid.dev/channels" target="_blank" rel="noopener" class="link">Mở trang Kênh ↗</a>
     </footer>
   </div>
