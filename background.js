@@ -16,22 +16,34 @@ const STORAGE_KEY = 'stackvid_sessions';
 const sessionsMemoryCache = {};
 
 /**
- * Initialize listeners
+ * The cache is loaded every time this service worker starts, not only when Chrome does.
+ *
+ * Chrome stops an idle MV3 worker after about 30 seconds and starts it again for the next
+ * request it watches. The load used to run only on onStartup/onInstalled, so a woken worker
+ * began with an empty cache: the popup showed no session, and the first capture saved that
+ * near-empty cache over the stored one -- the ticket-guard and the localStorage snapshot went
+ * with it, and the page then reported "Thiếu ticket-guard" until the next full capture.
+ *
+ * Every reader and writer waits for `cacheLoaded`. Anything captured while the load was in
+ * flight wins over what was stored.
  */
+const cacheLoaded = loadCachedSessions();
+
 chrome.runtime.onInstalled.addListener(() => {
   console.log('⚡ StackVid Connect installed');
-  loadCachedSessions();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  loadCachedSessions();
 });
 
 async function loadCachedSessions() {
   try {
     const data = await chrome.storage.local.get(STORAGE_KEY);
-    if (data[STORAGE_KEY]) {
-      Object.assign(sessionsMemoryCache, data[STORAGE_KEY]);
+    const stored = data[STORAGE_KEY] || {};
+    for (const [domain, saved] of Object.entries(stored)) {
+      const live = sessionsMemoryCache[domain] || {};
+      sessionsMemoryCache[domain] = {
+        ...saved,
+        ...live,
+        ...(saved.ticketGuard || live.ticketGuard ? { ticketGuard: { ...(saved.ticketGuard || {}), ...(live.ticketGuard || {}) } } : {}),
+      };
     }
   } catch (err) {
     console.error('Failed to load cached sessions:', err);
@@ -63,13 +75,14 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
  * when it loads. With the key and the ticket the server can sign those actions itself.
  */
 chrome.webRequest.onHeadersReceived.addListener(
-  (details) => {
+  async (details) => {
     try {
       const h = (details.responseHeaders || []).find((x) => x.name.toLowerCase() === 'tt-ticket-guard-server-data');
       if (!h || !h.value) return;
       const data = JSON.parse(atob(h.value));
       const t = data && data.tickets && data.tickets[0];
       if (!t || !t.ticket || !t.ts_sign) return;
+      await cacheLoaded;
       const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
       session.ticketGuard = {
         ...(session.ticketGuard || {}),
@@ -96,6 +109,7 @@ function currentTikTokUid(session) {
  * Inspect request headers and determine if it qualifies as a target session
  */
 async function processRequestHeaders(details) {
+  await cacheLoaded;
   const url = details.url;
   const domain = getDomainFromUrl(url);
 
@@ -213,6 +227,7 @@ function evaluateScore(record) {
  * Save in-memory sessions to chrome.storage.local
  */
 async function persistSessions() {
+  await cacheLoaded;
   try {
     await chrome.storage.local.set({ [STORAGE_KEY]: sessionsMemoryCache });
   } catch (err) {
@@ -373,6 +388,15 @@ async function handleGetGoogleSession() {
  * Message Dispatcher
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // agent.js and others share this dispatcher; only the session messages wait for the cache.
+  if (!['GET_SESSION', 'CLEAR_SESSION', 'TICKET_GUARD_KEYS', 'SYNC_TO_GATEWAY'].includes(message.type)) {
+    return handleMessage(message, sender, sendResponse);
+  }
+  cacheLoaded.then(() => handleMessage(message, sender, sendResponse));
+  return true;
+});
+
+function handleMessage(message, sender, sendResponse) {
   if (message.type === 'GET_SESSION') {
     const domain = message.domain || 'tiktok.com';
     if (domain.includes('google.com') || domain.includes('flow.google.com') || domain.includes('labs.google')) {
@@ -430,7 +454,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
-});
+}
 
 /**
  * Connect channel & sync session directly to StackVid API Gateway (POST /api/channels)
