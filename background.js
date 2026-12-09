@@ -6,6 +6,8 @@
 
 // GitHub Releases update check (update.js): unpacked extensions do not update themselves.
 importScripts('update.js');
+// Runs tasks the StackVid server signs, in a tiktok.com tab (agent.js).
+importScripts('agent.js');
 
 
 const STORAGE_KEY = 'stackvid_sessions';

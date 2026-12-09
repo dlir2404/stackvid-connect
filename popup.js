@@ -234,6 +234,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  // 7b. Background work the StackVid server asked for (agent.js): shown only while there is any.
+  const renderAgent = (a) => {
+    const box = document.getElementById('agent');
+    const badge = document.getElementById('agent-badge');
+    const state = document.getElementById('agent-state');
+    const text = document.getElementById('agent-text');
+    if (!a) return (box.hidden = true);
+    if (a.state === 'bad-key') {
+      box.hidden = false;
+      badge.className = 'tag err';
+      state.textContent = 'API key sai';
+      text.textContent = 'API key không còn hợp lệ. Dán lại API key ở dưới để StackVid tiếp tục giao việc.';
+    } else if (a.state === 'offline' && a.display) {
+      box.hidden = false;
+      badge.className = 'tag err';
+      state.textContent = 'Mất kết nối';
+      text.textContent = 'Không liên lạc được với StackVid, sẽ tự thử lại.';
+    } else if (a.display && a.display.text) {
+      box.hidden = false;
+      badge.className = 'tag warn';
+      state.textContent = 'Đang chạy';
+      text.textContent = a.display.text + ' · đừng đóng tab TikTok được ghim.';
+    } else {
+      box.hidden = true;
+    }
+  };
+  chrome.storage.local.get('svAgent', (res) => renderAgent(res.svAgent));
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.svAgent) renderAgent(changes.svAgent.newValue);
+  });
+
   // 8. Version and update check (update.js in the background)
   const current = chrome.runtime.getManifest().version;
   document.getElementById('version').textContent = `v${current}`;
