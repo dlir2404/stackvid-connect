@@ -227,6 +227,8 @@
         <div class="row"><span class="k">Tài khoản (uid)</span><span class="v" id="v-uid">—</span></div>
         <div class="row"><span class="k">Cookie</span><span class="v" id="v-cookies">0</span></div>
         ${isTikTok ? `<div class="row"><span class="k">Ký thao tác</span><span id="v-guard"><span class="tag warn">Chưa có</span></span></div>` : ''}
+        ${isTikTok ? `<div class="row"><span class="k">Lần xin ticket</span><span class="v" id="v-beat">—</span></div>` : ''}
+        <div class="row"><span class="k">Phiên bản</span><span class="v" id="v-version">v${chrome.runtime.getManifest().version}</span></div>
       </div>
 
       <button class="btn btn-primary connect" id="connect">
@@ -434,7 +436,15 @@
    * missingFields). A session without the ticket-guard used to show it too, and connecting it
    * replaced a session that had one.
    */
-  function render(session, missing) {
+  /** The last time the extension asked TikTok for a ticket, as one line. */
+  function beatLine(c) {
+    if (!c || !c.at) return '—';
+    const t = new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (c.error) return `${t} · lỗi: ${c.error}`;
+    return `${t} · HTTP ${c.status ?? '?'} · guard ${c.guardResult ?? '—'} · ${c.gotTicket ? 'có ticket' : 'không có ticket'}`;
+  }
+
+  function render(session, missing, beatCheck) {
     currentSession = session;
     const http = session && session.http;
     const lacks = Array.isArray(missing) ? missing.filter((m) => m !== 'session') : [];
@@ -442,7 +452,12 @@
     const lacking = lacks.map((m) => MISSING_LABEL[m] || m).join(', ');
     $('dot').className = `dot ${ready ? 'ready' : 'wait'}`;
     $('state-text').textContent = ready ? 'Sẵn sàng' : http ? `Thiếu ${lacking}` : 'Đang chờ phiên';
-    $('state-text').title = ready || !http ? '' : 'Tải lại trang tiktok.com (trang thường, không phải TikTok Studio) để bắt đủ.';
+    const version = `StackVid Connect v${chrome.runtime.getManifest().version}`;
+    $('state-text').title = ready || !http ? version : `${version} · Tải lại trang tiktok.com (trang thường, không phải TikTok Studio) để bắt đủ.`;
+    if (isTikTok) {
+      $('v-beat').textContent = beatLine(beatCheck);
+      $('v-beat').title = (beatCheck && beatCheck.body) || '';
+    }
     $('v-state').innerHTML = ready
       ? '<span class="tag ok">Đủ dữ liệu</span>'
       : http
@@ -457,8 +472,8 @@
     }
   }
 
-  chrome.runtime.sendMessage({ type: 'GET_SESSION', domain: DOMAIN }, (res) => render(res && res.session, res && res.missing));
+  chrome.runtime.sendMessage({ type: 'GET_SESSION', domain: DOMAIN }, (res) => render(res && res.session, res && res.missing, res && res.beatCheck));
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === 'STACKVID_SESSION_UPDATED' && msg.domain === DOMAIN) render(msg.session, msg.missing);
+    if (msg.type === 'STACKVID_SESSION_UPDATED' && msg.domain === DOMAIN) render(msg.session, msg.missing, msg.beatCheck);
   });
 })();

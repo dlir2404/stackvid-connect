@@ -74,25 +74,31 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
  * `tt-ticket-guard-server-data` response header of /passport/token/beat/web/, which the page calls
  * when it loads. With the key and the ticket the server can sign those actions itself.
  */
+/** Stores the ticket from a `tt-ticket-guard-server-data` header value; true if there was one. */
+async function storeTicket(headerValue) {
+  if (!headerValue) return false;
+  const data = JSON.parse(atob(headerValue));
+  const t = data && data.tickets && data.tickets[0];
+  if (!t || !t.ticket || !t.ts_sign) return false;
+  await cacheLoaded;
+  const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
+  session.ticketGuard = {
+    ...(session.ticketGuard || {}),
+    ticket: t.ticket,
+    tsSign: t.ts_sign,
+    ticketCapturedAt: new Date().toISOString(),
+    // Who the key belongs to was set from the page; the captured request is only a guess.
+    uid: (session.ticketGuard && session.ticketGuard.uid) || currentTikTokUid(session),
+  };
+  persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
+  return true;
+}
+
 chrome.webRequest.onHeadersReceived.addListener(
   async (details) => {
     try {
       const h = (details.responseHeaders || []).find((x) => x.name.toLowerCase() === 'tt-ticket-guard-server-data');
-      if (!h || !h.value) return;
-      const data = JSON.parse(atob(h.value));
-      const t = data && data.tickets && data.tickets[0];
-      if (!t || !t.ticket || !t.ts_sign) return;
-      await cacheLoaded;
-      const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
-      session.ticketGuard = {
-        ...(session.ticketGuard || {}),
-        ticket: t.ticket,
-        tsSign: t.ts_sign,
-        ticketCapturedAt: new Date().toISOString(),
-        // Who the key belongs to was set from the page; the captured request is only a guess.
-        uid: (session.ticketGuard && session.ticketGuard.uid) || currentTikTokUid(session),
-      };
-      persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
+      if (h && h.value) await storeTicket(h.value);
     } catch (err) {
       console.warn('Could not read the ticket-guard ticket:', err);
     }
@@ -249,6 +255,7 @@ function broadcastSessionUpdate(domain, sessionData) {
     domain,
     session: exportPayload,
     missing,
+    beatCheck: sessionData && sessionData.beatCheck,
   }).catch(() => {});
 
   // Notify content script in tabs
@@ -260,6 +267,7 @@ function broadcastSessionUpdate(domain, sessionData) {
           domain,
           session: exportPayload,
           missing,
+          beatCheck: sessionData && sessionData.beatCheck,
         }).catch(() => {});
       }
     }
@@ -310,18 +318,40 @@ async function requestTicket(tabId) {
   const now = Date.now();
   if (now - (beatAskedAt[tabId] || 0) < 120_000) return;
   beatAskedAt[tabId] = now;
+  // What came back is kept for the panel ("Lần xin ticket"), so a failure can be read off the
+  // page instead of guessed at. The ticket is read from the answer itself too: the header is
+  // same-origin, so the page can see it even where the response listener would miss it.
+  let check = { at: new Date().toISOString() };
   try {
-    await chrome.scripting.executeScript({
+    const [res] = await chrome.scripting.executeScript({
       target: { tabId },
       world: 'MAIN',
-      func: () =>
-        fetch('/passport/token/beat/web/?device_platform=web&aid=1459&scene=boot', { credentials: 'include' })
-          .then((r) => r.status)
-          .catch(() => 0),
+      func: async () => {
+        try {
+          const r = await fetch('/passport/token/beat/web/?device_platform=web&aid=1459&scene=boot', { credentials: 'include' });
+          const body = await r.text().catch(() => '');
+          return {
+            status: r.status,
+            serverData: r.headers.get('tt-ticket-guard-server-data'),
+            guardResult: r.headers.get('tt-ticket-guard-result'),
+            body: body.slice(0, 160),
+          };
+        } catch (e) {
+          return { error: String((e && e.message) || e) };
+        }
+      },
     });
+    const out = (res && res.result) || { error: 'no result from the page' };
+    check = { ...check, status: out.status, guardResult: out.guardResult, error: out.error, body: out.body };
+    check.gotTicket = out.serverData ? await storeTicket(out.serverData).catch(() => false) : false;
   } catch (err) {
+    check.error = String((err && err.message) || err);
     console.warn('Could not ask the tab for a ticket-guard ticket:', err);
   }
+  await cacheLoaded;
+  const session = (sessionsMemoryCache['tiktok.com'] = sessionsMemoryCache['tiktok.com'] || {});
+  session.beatCheck = check;
+  persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
 }
 
 /**
@@ -444,7 +474,7 @@ function handleMessage(message, sender, sendResponse) {
 
     const raw = sessionsMemoryCache[domain];
     const formatted = formatForExport(raw);
-    sendResponse({ success: true, session: formatted, missing: missingFields(raw, domain), domain });
+    sendResponse({ success: true, session: formatted, missing: missingFields(raw, domain), beatCheck: raw && raw.beatCheck, domain });
     return true;
   }
 
