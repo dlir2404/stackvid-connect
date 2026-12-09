@@ -70,15 +70,14 @@ async function agentPoll() {
       await agentSetState({ state: 'no-key', display: null });
       return;
     }
-    const tabState = (await chrome.storage.session.get(AGENT_TAB_KEY))[AGENT_TAB_KEY] || {};
     const res = await fetch(`${gateway}/api/agent/poll`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
       body: JSON.stringify({
         agentId,
         version: chrome.runtime.getManifest().version,
-        // Reopens in the last ten minutes: a user closing the work tab again and again.
-        tabReopens: (tabState.reopenTimes || []).filter((t) => Date.now() - t < 600_000).length,
+        // Since 1.2.1 the extension opens no tab of its own, so it never reopens one.
+        tabReopens: 0,
       }),
     });
     if (res.status === 401 || res.status === 403) {
@@ -99,7 +98,6 @@ async function agentPoll() {
       }).catch(() => {});
       if (typeof body.nextPollMs !== 'number') next = AGENT_MIN_DELAY_MS;
     }
-    if (body.closeTab) await agentCloseTab();
   } catch (err) {
     await agentSetState({ state: 'offline', lastError: String(err?.message || err) });
   } finally {
@@ -134,7 +132,8 @@ async function agentRunSigned(signed) {
     return { taskId: task?.id, results: [], error: String(err.message || err) };
   }
   try {
-    const tabId = await agentEnsureTab(task.origin);
+    const tabId = await agentFindTab(task.origin);
+    if (!tabId) return { taskId: task.id, results: [], error: 'NO_TAB' };
     const [injection] = await chrome.scripting.executeScript({
       target: { tabId },
       world: 'MAIN',
@@ -149,42 +148,32 @@ async function agentRunSigned(signed) {
   }
 }
 
-/** The work tab: one pinned, background tab on the task's origin, reopened when closed. */
-async function agentEnsureTab(origin) {
+/**
+ * Where a task runs: a www.tiktok.com tab the user already has open and that has finished
+ * loading TikTok's app. The extension never opens a tab of its own -- TikTok's bot check refused
+ * tabs opened in the background (HTTP 403), and a page the user opened passes it like any visit.
+ * A task is a few requests made from inside that page; it neither navigates nor reloads it.
+ * Returns null when there is no such tab.
+ */
+async function agentFindTab(origin) {
   const saved = (await chrome.storage.session.get(AGENT_TAB_KEY))[AGENT_TAB_KEY] || {};
-  if (saved.tabId) {
-    const tab = await chrome.tabs.get(saved.tabId).catch(() => null);
-    if (tab && tab.url && tab.url.startsWith(origin)) {
-      if (tab.status !== 'complete') await agentWaitLoaded(tab.id);
+  const tabs = (await chrome.tabs.query({ url: `${origin}/*` })).filter((t) => t.status === 'complete' && !t.discarded);
+  // The tab used last time first, then the most recently used.
+  tabs.sort((a, b) => (b.id === saved.tabId) - (a.id === saved.tabId) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  for (const tab of tabs) {
+    const [probe] = await chrome.scripting
+      .executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: () => !!document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__'),
+      })
+      .catch(() => [null]);
+    if (probe?.result) {
+      if (saved.tabId !== tab.id) await chrome.storage.session.set({ [AGENT_TAB_KEY]: { tabId: tab.id } });
       return tab.id;
     }
   }
-  const tab = await chrome.tabs.create({ url: `${origin}/`, pinned: true, active: false });
-  const reopenTimes = (saved.reopenTimes || []).filter((t) => Date.now() - t < 600_000);
-  if (saved.tabId) reopenTimes.push(Date.now());
-  await chrome.storage.session.set({ [AGENT_TAB_KEY]: { tabId: tab.id, reopenTimes } });
-  await agentWaitLoaded(tab.id);
-  // Let the page's own scripts start before the first request.
-  await new Promise((r) => setTimeout(r, 4000));
-  await chrome.scripting
-    .executeScript({ target: { tabId: tab.id }, func: () => { document.title = 'StackVid đang chạy · đừng đóng tab này'; } })
-    .catch(() => {});
-  return tab.id;
-}
-
-function agentWaitLoaded(tabId) {
-  return new Promise((resolve) => {
-    const done = () => { chrome.tabs.onUpdated.removeListener(listener); clearTimeout(timer); resolve(); };
-    const listener = (id, info) => { if (id === tabId && info.status === 'complete') done(); };
-    const timer = setTimeout(done, 30_000);
-    chrome.tabs.onUpdated.addListener(listener);
-  });
-}
-
-async function agentCloseTab() {
-  const saved = (await chrome.storage.session.get(AGENT_TAB_KEY))[AGENT_TAB_KEY] || {};
-  if (saved.tabId) await chrome.tabs.remove(saved.tabId).catch(() => {});
-  await chrome.storage.session.set({ [AGENT_TAB_KEY]: { reopenTimes: [] } });
+  return null;
 }
 
 /**

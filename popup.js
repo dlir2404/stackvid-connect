@@ -255,7 +255,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       box.hidden = false;
       badge.className = 'tag warn';
       state.textContent = 'Đang chạy';
-      text.textContent = a.display.text + ' · đừng đóng tab TikTok được ghim.';
+      text.textContent = a.display.text;
     } else {
       box.hidden = true;
     }
