@@ -227,10 +227,12 @@ function broadcastSessionUpdate(domain, sessionData) {
   const exportPayload = formatForExport(sessionData);
 
   // Notify extension popup if open
+  const missing = missingFields(exportPayload, domain);
   chrome.runtime.sendMessage({
     type: 'STACKVID_SESSION_UPDATED',
     domain,
     session: exportPayload,
+    missing,
   }).catch(() => {});
 
   // Notify content script in tabs
@@ -241,10 +243,34 @@ function broadcastSessionUpdate(domain, sessionData) {
           type: 'STACKVID_SESSION_UPDATED',
           domain,
           session: exportPayload,
+          missing,
         }).catch(() => {});
       }
     }
   });
+}
+
+/**
+ * What an exported session still lacks before StackVid can do everything with it; empty means
+ * ready. The page shows "Sẵn sàng" only then: a session without, say, the ticket-guard connects
+ * fine and can read, but every signed action (unlike, unsave, reply) fails on it -- and since a
+ * reconnect replaces the stored session, connecting it drops a guard the server already had.
+ */
+function missingFields(exported, domain = 'tiktok.com') {
+  if (!exported || !exported.http) return ['session'];
+  if (!String(domain).includes('tiktok.com')) return [];
+  const p = exported.http.params || {};
+  const c = exported.http.cookies || {};
+  const rawCookie = exported.http.headers?.Cookie || exported.http.headers?.cookie || '';
+  const missing = [];
+  if (!p.odinId) missing.push('uid');
+  if (!(c.sessionid || rawCookie.includes('sessionid='))) missing.push('sessionid');
+  if (!(p.msToken || c.msToken || rawCookie.includes('msToken='))) missing.push('msToken');
+  if (!p.device_id) missing.push('device_id');
+  // formatForExport keeps the guard only when key, ticket and ts_sign are all there and belong
+  // to this account, so its presence here is the whole check.
+  if (!exported.ticketGuard) missing.push('ticketGuard');
+  return missing;
 }
 
 /**
@@ -358,7 +384,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     const raw = sessionsMemoryCache[domain];
     const formatted = formatForExport(raw);
-    sendResponse({ success: true, session: formatted, domain });
+    sendResponse({ success: true, session: formatted, missing: missingFields(formatted, domain), domain });
     return true;
   }
 
@@ -445,6 +471,7 @@ async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
       action: data.reconnected ? 'reconnected' : 'created',
       data,
       hasTicketGuard: Boolean(session.ticketGuard),
+      missing: missingFields(session, domain),
       message: data.reconnected
         ? `Đã cập nhật phiên mới cho kênh "${data.name}"${handle}.`
         : `Đã thêm kênh "${data.name}"${handle} vào tài khoản.`,

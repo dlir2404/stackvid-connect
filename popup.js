@@ -5,6 +5,7 @@
 document.addEventListener('DOMContentLoaded', async () => {
   let activeDomain = 'tiktok.com';
   let activeSession = null;
+  let activeMissing = null;
 
   // DOM Elements
   const targetDomainEl = document.getElementById('target-domain');
@@ -72,20 +73,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   function refreshSession() {
     chrome.runtime.sendMessage({ type: 'GET_SESSION', domain: activeDomain }, (res) => {
       activeSession = res?.session || null;
-      renderSession(activeSession);
+      activeMissing = res?.missing || null;
+      renderSession(activeSession, activeMissing);
     });
   }
 
   refreshSession();
 
   // 3. Render session state
-  function renderSession(session) {
+  /** What a missing field means to the user (background.js missingFields). */
+  const MISSING_LABEL = { uid: 'ID tài khoản', sessionid: 'đăng nhập', msToken: 'msToken', device_id: 'device id', ticketGuard: 'ticket-guard' };
+
+  function renderSession(session, missing) {
     const http = session?.http;
+    const lacks = Array.isArray(missing) ? missing.filter((m) => m !== 'session') : [];
 
     if (http) {
-      document.getElementById('status-badge').className = 'tag ok';
-      statusTextEl.textContent = 'Đã bắt được phiên';
-      statusTipEl.textContent = 'Sẵn sàng kết nối vào StackVid.';
+      const ready = lacks.length === 0;
+      document.getElementById('status-badge').className = `tag ${ready ? 'ok' : 'warn'}`;
+      statusTextEl.textContent = ready ? 'Đủ dữ liệu' : `Thiếu ${lacks.map((m) => MISSING_LABEL[m] || m).join(', ')}`;
+      statusTipEl.textContent = ready
+        ? 'Sẵn sàng kết nối vào StackVid.'
+        : 'Tải lại trang tiktok.com (trang thường, không phải TikTok Studio) để bắt đủ rồi mới kết nối.';
 
       const odin = http.params?.odinId || '—';
       const cookieCount = Object.keys(http.cookies || {}).length;
@@ -229,7 +238,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (msg.type === 'STACKVID_SESSION_UPDATED') {
       if (msg.domain === activeDomain) {
         activeSession = msg.session;
-        renderSession(activeSession);
+        activeMissing = msg.missing || null;
+        renderSession(activeSession, activeMissing);
       }
     }
   });

@@ -133,6 +133,7 @@
     .logo:active { cursor: grabbing; }
     .logo svg { width: 16px; height: 16px; }
     .state { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted-fg); padding-right: 2px; white-space: nowrap; }
+    #state-text { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
     .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--pending); flex-shrink: 0; }
     .dot.ready { background: var(--success); }
     .dot.wait { animation: blink 1.6s ease-in-out infinite; }
@@ -353,7 +354,10 @@
             btns.forEach((b) => (b.disabled = false));
             $('connect-label').textContent = 'Kết nối kênh vào StackVid';
             if (res && res.success) {
-              const extra = isTikTok && !res.hasTicketGuard ? ' Chưa có dữ liệu ký thao tác: tải lại trang TikTok rồi bấm lại để dùng được Xoá lượt thích / đã lưu.' : '';
+              const lacks = (res.missing || []).map((m) => MISSING_LABEL[m] || m).join(', ');
+              const extra = isTikTok && lacks
+                ? ` Còn thiếu ${lacks}: tải lại trang tiktok.com (không phải TikTok Studio) rồi bấm lại, nếu không các thao tác như trả lời bình luận, xoá lượt thích sẽ không chạy.`
+                : '';
               showResult((res.message || 'Đã kết nối.') + extra, true);
               flash($('quick-connect'), res.action === 'reconnected' ? 'Đã cập nhật' : 'Đã kết nối', true);
             } else {
@@ -391,7 +395,7 @@
   });
   $('recapture').addEventListener('click', () => {
     chrome.runtime.sendMessage({ type: 'CLEAR_SESSION', domain: DOMAIN }, () => {
-      render(null);
+      render(null, ['session']);
       sendTicketGuardKey();
       flash($('recapture'), 'Đã xoá', true);
     });
@@ -399,13 +403,34 @@
 
   // ------------------------------------------------------------------ state
 
-  function render(session) {
+  /** What a missing field means to the user. */
+  const MISSING_LABEL = {
+    uid: 'ID tài khoản',
+    sessionid: 'đăng nhập',
+    msToken: 'msToken',
+    device_id: 'device id',
+    ticketGuard: 'ticket-guard',
+  };
+
+  /**
+   * "Sẵn sàng" only when the session has every field StackVid needs (background.js
+   * missingFields). A session without the ticket-guard used to show it too, and connecting it
+   * replaced a session that had one.
+   */
+  function render(session, missing) {
     currentSession = session;
     const http = session && session.http;
-    const ready = Boolean(http);
+    const lacks = Array.isArray(missing) ? missing.filter((m) => m !== 'session') : [];
+    const ready = Boolean(http) && lacks.length === 0;
+    const lacking = lacks.map((m) => MISSING_LABEL[m] || m).join(', ');
     $('dot').className = `dot ${ready ? 'ready' : 'wait'}`;
-    $('state-text').textContent = ready ? 'Sẵn sàng' : 'Đang chờ phiên';
-    $('v-state').innerHTML = ready ? '<span class="tag ok">Đã bắt được phiên</span>' : '<span class="tag warn">Đang chờ phiên</span>';
+    $('state-text').textContent = ready ? 'Sẵn sàng' : http ? `Thiếu ${lacking}` : 'Đang chờ phiên';
+    $('state-text').title = ready || !http ? '' : 'Tải lại trang tiktok.com (trang thường, không phải TikTok Studio) để bắt đủ.';
+    $('v-state').innerHTML = ready
+      ? '<span class="tag ok">Đủ dữ liệu</span>'
+      : http
+        ? `<span class="tag warn">Thiếu ${lacking}</span>`
+        : '<span class="tag warn">Đang chờ phiên</span>';
     $('v-uid').textContent = (http && http.params && http.params.odinId) || '—';
     $('v-cookies').textContent = http ? String(Object.keys(http.cookies || {}).length) : '0';
     if (isTikTok) {
@@ -415,8 +440,8 @@
     }
   }
 
-  chrome.runtime.sendMessage({ type: 'GET_SESSION', domain: DOMAIN }, (res) => render(res && res.session));
+  chrome.runtime.sendMessage({ type: 'GET_SESSION', domain: DOMAIN }, (res) => render(res && res.session, res && res.missing));
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.type === 'STACKVID_SESSION_UPDATED' && msg.domain === DOMAIN) render(msg.session);
+    if (msg.type === 'STACKVID_SESSION_UPDATED' && msg.domain === DOMAIN) render(msg.session, msg.missing);
   });
 })();
