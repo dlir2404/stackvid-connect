@@ -75,10 +75,24 @@
     return out;
   }
 
+  /** The TikTok account this page is signed in as, from the page's own app data; null if none. */
+  function readPageUid() {
+    try {
+      const el = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+      const ctx = el && JSON.parse(el.textContent).__DEFAULT_SCOPE__['webapp.app-context'];
+      const uid = ctx && ctx.user && ctx.user.uid;
+      return uid && /^\d{10,24}$/.test(String(uid)) ? String(uid) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function sendTicketGuardKey() {
     if (!isTikTok) return;
     const key = readTicketGuardKey() || {};
-    chrome.runtime.sendMessage({ type: 'TICKET_GUARD_KEYS', ...key, localStorage: readLocalStorageSnapshot() }).catch(() => {});
+    chrome.runtime
+      .sendMessage({ type: 'TICKET_GUARD_KEYS', ...key, pageUid: readPageUid(), localStorage: readLocalStorageSnapshot() })
+      .catch(() => {});
   }
   sendTicketGuardKey();
   // The SDK writes the key a moment after load on a fresh login.
@@ -409,7 +423,10 @@
     sessionid: 'đăng nhập',
     msToken: 'msToken',
     device_id: 'device id',
-    ticketGuard: 'ticket-guard',
+    guardKey: 'khoá ticket-guard',
+    guardTicket: 'ticket-guard',
+    guardTsSign: 'ts_sign',
+    guardAccount: 'ticket-guard (khác tài khoản)',
   };
 
   /**

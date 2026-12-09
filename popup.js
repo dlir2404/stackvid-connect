@@ -82,7 +82,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // 3. Render session state
   /** What a missing field means to the user (background.js missingFields). */
-  const MISSING_LABEL = { uid: 'ID tài khoản', sessionid: 'đăng nhập', msToken: 'msToken', device_id: 'device id', ticketGuard: 'ticket-guard' };
+  const MISSING_LABEL = {
+    uid: 'ID tài khoản', sessionid: 'đăng nhập', msToken: 'msToken', device_id: 'device id',
+    guardKey: 'khoá ticket-guard', guardTicket: 'ticket-guard', guardTsSign: 'ts_sign', guardAccount: 'ticket-guard (khác tài khoản)',
+  };
 
   function renderSession(session, missing) {
     const http = session?.http;

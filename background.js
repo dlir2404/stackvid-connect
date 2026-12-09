@@ -89,7 +89,8 @@ chrome.webRequest.onHeadersReceived.addListener(
         ticket: t.ticket,
         tsSign: t.ts_sign,
         ticketCapturedAt: new Date().toISOString(),
-        uid: currentTikTokUid(session),
+        // Who the key belongs to was set from the page; the captured request is only a guess.
+        uid: (session.ticketGuard && session.ticketGuard.uid) || currentTikTokUid(session),
       };
       persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
     } catch (err) {
@@ -242,7 +243,7 @@ function broadcastSessionUpdate(domain, sessionData) {
   const exportPayload = formatForExport(sessionData);
 
   // Notify extension popup if open
-  const missing = missingFields(exportPayload, domain);
+  const missing = missingFields(sessionData, domain);
   chrome.runtime.sendMessage({
     type: 'STACKVID_SESSION_UPDATED',
     domain,
@@ -266,26 +267,61 @@ function broadcastSessionUpdate(domain, sessionData) {
 }
 
 /**
- * What an exported session still lacks before StackVid can do everything with it; empty means
- * ready. The page shows "Sẵn sàng" only then: a session without, say, the ticket-guard connects
+ * What a session still lacks before StackVid can do everything with it; empty means ready.
+ * Takes the raw cached session so it can say which part of the ticket-guard is missing.
+ *
+ * The page shows "Sẵn sàng" only then: a session without, say, the ticket-guard connects
  * fine and can read, but every signed action (unlike, unsave, reply) fails on it -- and since a
  * reconnect replaces the stored session, connecting it drops a guard the server already had.
  */
-function missingFields(exported, domain = 'tiktok.com') {
-  if (!exported || !exported.http) return ['session'];
+function missingFields(raw, domain = 'tiktok.com') {
+  if (!raw || !raw.http) return ['session'];
   if (!String(domain).includes('tiktok.com')) return [];
-  const p = exported.http.params || {};
-  const c = exported.http.cookies || {};
-  const rawCookie = exported.http.headers?.Cookie || exported.http.headers?.cookie || '';
+  const p = raw.http.params || {};
+  const c = raw.http.cookies || {};
+  const rawCookie = raw.http.headers?.Cookie || raw.http.headers?.cookie || '';
   const missing = [];
   if (!p.odinId) missing.push('uid');
   if (!(c.sessionid || rawCookie.includes('sessionid='))) missing.push('sessionid');
   if (!(p.msToken || c.msToken || rawCookie.includes('msToken='))) missing.push('msToken');
   if (!p.device_id) missing.push('device_id');
-  // formatForExport keeps the guard only when key, ticket and ts_sign are all there and belong
-  // to this account, so its presence here is the whole check.
-  if (!exported.ticketGuard) missing.push('ticketGuard');
+  // The same rule formatForExport applies before sending the guard.
+  const tg = raw.ticketGuard || {};
+  const uid = currentTikTokUid(raw);
+  if (!tg.privateKeyPem) missing.push('guardKey');
+  if (!tg.ticket) missing.push('guardTicket');
+  if (!tg.tsSign) missing.push('guardTsSign');
+  if (tg.privateKeyPem && tg.ticket && tg.uid && uid && tg.uid !== uid) missing.push('guardAccount');
   return missing;
+}
+
+/**
+ * Asks a TikTok tab to fetch a ticket-guard ticket now.
+ *
+ * TikTok hands one out only from /passport/token/beat/web/, which its page calls once while it
+ * loads (scene=boot). A key with no ticket -- captured after that call, or kept across a login
+ * change -- would otherwise wait for the next reload. Made from the page (MAIN world) so the
+ * page's own SDK signs it; the onHeadersReceived listener above picks up the answer. At most
+ * once every two minutes per tab.
+ */
+const beatAskedAt = {};
+async function requestTicket(tabId) {
+  if (!tabId) return;
+  const now = Date.now();
+  if (now - (beatAskedAt[tabId] || 0) < 120_000) return;
+  beatAskedAt[tabId] = now;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: () =>
+        fetch('/passport/token/beat/web/?device_platform=web&aid=1459&scene=boot', { credentials: 'include' })
+          .then((r) => r.status)
+          .catch(() => 0),
+    });
+  } catch (err) {
+    console.warn('Could not ask the tab for a ticket-guard ticket:', err);
+  }
 }
 
 /**
@@ -408,7 +444,7 @@ function handleMessage(message, sender, sendResponse) {
 
     const raw = sessionsMemoryCache[domain];
     const formatted = formatForExport(raw);
-    sendResponse({ success: true, session: formatted, missing: missingFields(formatted, domain), domain });
+    sendResponse({ success: true, session: formatted, missing: missingFields(raw, domain), domain });
     return true;
   }
 
@@ -433,16 +469,27 @@ function handleMessage(message, sender, sendResponse) {
       persistSessions();
     }
     const prev = session.ticketGuard || {};
-    if (message.privateKeyPem && message.privateKeyPem !== prev.privateKeyPem) {
-      session.ticketGuard = {
-        ...prev,
-        privateKeyPem: message.privateKeyPem,
-        // The ts_sign stored with the key; the ticket comes from the beat response.
-        tsSign: prev.tsSign || message.tsSign || undefined,
-        keyCapturedAt: new Date().toISOString(),
-        uid: prev.uid || currentTikTokUid(session),
-      };
-      persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
+    const pageUid = message.pageUid || null;
+    if (message.privateKeyPem) {
+      // A different key, or the same browser now signed in as someone else, is a new login: the
+      // old ticket belongs to the old one and TikTok refuses it (guard result 1003).
+      const newLogin = (prev.privateKeyPem && prev.privateKeyPem !== message.privateKeyPem) || (pageUid && prev.uid && prev.uid !== pageUid);
+      if (newLogin || !prev.privateKeyPem || (pageUid && !prev.uid)) {
+        const base = newLogin ? {} : prev;
+        session.ticketGuard = {
+          ...base,
+          privateKeyPem: message.privateKeyPem,
+          // The ts_sign stored with the key; the ticket comes from the beat response.
+          tsSign: base.tsSign || message.tsSign || undefined,
+          keyCapturedAt: new Date().toISOString(),
+          // The page says who it is signed in as; the captured request is only a guess.
+          uid: pageUid || base.uid || currentTikTokUid(session),
+        };
+        persistSessions().then(() => broadcastSessionUpdate('tiktok.com', session));
+        // A new login needs its own ticket now, not after the two-minute pause.
+        if (newLogin && sender && sender.tab) delete beatAskedAt[sender.tab.id];
+      }
+      if (!session.ticketGuard.ticket) requestTicket(sender && sender.tab && sender.tab.id);
     }
     sendResponse({ success: true });
     return true;
@@ -495,7 +542,7 @@ async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
       action: data.reconnected ? 'reconnected' : 'created',
       data,
       hasTicketGuard: Boolean(session.ticketGuard),
-      missing: missingFields(session, domain),
+      missing: missingFields(sessionsMemoryCache[domain], domain),
       message: data.reconnected
         ? `Đã cập nhật phiên mới cho kênh "${data.name}"${handle}.`
         : `Đã thêm kênh "${data.name}"${handle} vào tài khoản.`,
