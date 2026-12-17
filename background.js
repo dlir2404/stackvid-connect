@@ -8,6 +8,7 @@
 importScripts('update.js');
 // Runs tasks the StackVid server signs, in a tiktok.com tab (agent.js).
 importScripts('agent.js');
+importScripts('consent.js');
 
 
 const STORAGE_KEY = 'stackvid_sessions';
@@ -526,7 +527,7 @@ function handleMessage(message, sender, sendResponse) {
   }
 
   if (message.type === 'SYNC_TO_GATEWAY') {
-    handleSyncToGateway(message.gatewayUrl, message.apiKey, message.domain)
+    handleSyncToGateway(message.gatewayUrl, message.apiKey, message.domain, Boolean(message.consent))
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
@@ -537,7 +538,7 @@ function handleMessage(message, sender, sendResponse) {
  * Connect channel & sync session directly to StackVid API Gateway (POST /api/channels)
  * Automatically associates the channel with the user matching X-API-Key.
  */
-async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
+async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com', consent = false) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Vui lòng nhập API Key của bạn (bắt đầu bằng tk_live_...)');
   }
@@ -561,6 +562,8 @@ async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
     body: JSON.stringify({
       platform: 'TIKTOK',
       credentials: session,
+      // Only once the user ticked the box for this account (consent.js).
+      ...(consent ? { consent: { version: SV_CONSENT.VERSION, source: 'extension' } } : {}),
     }),
   });
 
@@ -588,12 +591,25 @@ async function handleSyncToGateway(gatewayUrl, apiKey, domain = 'tiktok.com') {
   // overwrite whichever channel happens to come first, which is what this branch used to do.
 
   const errText = await createRes.text();
+  let errJson = null;
   try {
-    const errJson = JSON.parse(errText);
-    throw new Error(errJson.message || `Lỗi ${createRes.status}`);
+    errJson = JSON.parse(errText);
   } catch {
-    throw new Error(`Lỗi ${createRes.status}: ${errText.slice(0, 100)}`);
+    // Not JSON: a proxy page or an outage. Said below with the raw start of it.
   }
+  // A new account: the popup or panel shows the consent box and sends again once it is ticked.
+  if (errJson && errJson.code === SV_CONSENT.ERROR_CODE) {
+    return {
+      success: false,
+      needsConsent: true,
+      identifier: (errJson.details && errJson.details.identifier) || null,
+      error: errJson.message,
+    };
+  }
+  // The message used to be thrown inside the try, caught by its own catch, and replaced by the
+  // raw JSON cut at 100 characters.
+  if (errJson && errJson.message) throw new Error(Array.isArray(errJson.message) ? errJson.message.join('; ') : errJson.message);
+  throw new Error(`Lỗi ${createRes.status}: ${errText.slice(0, 100)}`);
 }
 
 /**

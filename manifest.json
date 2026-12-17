@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "StackVid Connect",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "Social session & cookie bridge for StackVid Multi-Platform Video Automation.",
   "permissions": [
     "webRequest",
@@ -36,6 +36,7 @@
         "*://*.facebook.com/*"
       ],
       "js": [
+        "consent.js",
         "content.js"
       ],
       "run_at": "document_end"

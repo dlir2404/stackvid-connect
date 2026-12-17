@@ -27,6 +27,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnSyncGateway = document.getElementById('btn-sync-gateway');
   const btnSyncText = document.getElementById('btn-sync-text');
   const syncStatusEl = document.getElementById('sync-status');
+
+  // The consent box, shown when the server says this TikTok account is new to StackVid.
+  const style = document.createElement('style');
+  style.textContent = SV_CONSENT.css;
+  document.head.appendChild(style);
+  document.getElementById('consent-slot').innerHTML = SV_CONSENT.html('p-');
+  const consent = SV_CONSENT.mount((id) => document.getElementById(id), 'p-', (agreed) => {
+    btnSyncGateway.disabled = !agreed;
+    if (agreed) btnSyncGateway.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+  const idleLabel = () => (consent.shown() ? 'Đồng ý & kết nối' : 'Kết nối kênh vào StackVid');
   const btnToggleConfig = document.getElementById('btn-toggle-config');
   const configRow = document.getElementById('config-row');
   const btnToggleKey = document.getElementById('btn-toggle-key');
@@ -219,10 +230,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         gatewayUrl,
         apiKey,
         domain: activeDomain,
+        consent: consent.agreed(),
       },
       (res) => {
+        if (res?.needsConsent) {
+          consent.ask(res.identifier);
+          document.getElementById('p-consent').scrollIntoView({ block: 'start', behavior: 'smooth' });
+          syncStatusEl.textContent = '';
+          btnSyncText.textContent = idleLabel();
+          return;
+        }
+        consent.hide();
         btnSyncGateway.disabled = false;
-        btnSyncText.textContent = 'Kết nối kênh vào StackVid';
+        btnSyncText.textContent = idleLabel();
 
         if (res?.success) {
           const extra = activeDomain === 'tiktok.com' && !res.hasTicketGuard ? ' Chưa có dữ liệu ký thao tác: tải lại trang TikTok rồi bấm lại để dùng được Xoá lượt thích / đã lưu.' : '';
@@ -240,6 +260,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === 'STACKVID_SESSION_UPDATED') {
       if (msg.domain === activeDomain) {
+        const uidOf = (s) => (s && s.http && s.http.params && s.http.params.odinId) || null;
+        if (consent.shown() && uidOf(msg.session) !== uidOf(activeSession)) {
+          consent.hide();
+          btnSyncGateway.disabled = false;
+          btnSyncText.textContent = idleLabel();
+        }
         activeSession = msg.session;
         activeMissing = msg.missing || null;
         renderSession(activeSession, activeMissing);

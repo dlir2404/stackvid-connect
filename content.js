@@ -174,7 +174,10 @@
 
     /* card */
     .card { width: 320px; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      box-shadow: 0 16px 40px rgba(0,0,0,0.5); padding: 14px; display: none; flex-direction: column; gap: 12px; }
+      box-shadow: 0 16px 40px rgba(0,0,0,0.5); padding: 14px; display: none; flex-direction: column; gap: 12px;
+      /* The consent box makes it taller than a laptop screen: scroll inside, keep the pill visible. */
+      max-height: calc(100vh - 96px); overflow-y: auto; overscroll-behavior: contain; }
+    .card > * { flex-shrink: 0; }
     .card.open { display: flex; }
     .card-head { display: flex; align-items: center; justify-content: space-between; }
     .title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; color: var(--fg-strong); }
@@ -203,6 +206,7 @@
     .actions .btn { font-weight: 500; font-size: 11.5px; padding: 0 6px; }
     .notice { font-size: 11.5px; line-height: 1.45; color: var(--pending); background: var(--pending-wash);
       border: 1px solid var(--pending-line); border-radius: 8px; padding: 8px 10px; }
+    ${SV_CONSENT.css}
     .result { font-size: 12px; line-height: 1.4; display: none; }
     .result.show { display: block; }
     .result.ok { color: var(--success); }
@@ -231,6 +235,7 @@
         <div class="row"><span class="k">Phiên bản</span><span class="v" id="v-version">v${chrome.runtime.getManifest().version}</span></div>
       </div>
 
+      ${isTikTok ? SV_CONSENT.html('c-') : ''}
       <button class="btn btn-primary connect" id="connect">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         <span id="connect-label">Kết nối kênh vào StackVid</span>
@@ -267,6 +272,15 @@
 
   const $ = (id) => shadow.getElementById(id);
   const card = $('card');
+  // Asked when the server says this TikTok account is new to StackVid (consent.js).
+  const consent = isTikTok
+    ? SV_CONSENT.mount($, 'c-', (agreed) => {
+        $('connect').disabled = !agreed;
+        // Ticked: bring the button the box pushed down back into view.
+        if (agreed) $('connect').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      })
+    : { ask() {}, hide() {}, shown: () => false, agreed: () => false };
+  const idleLabel = () => (consent.shown() ? 'Đồng ý & kết nối' : 'Kết nối kênh vào StackVid');
 
   // ------------------------------------------------------------------ drag
 
@@ -344,6 +358,11 @@
   // ------------------------------------------------------------------ connect
 
   function connect() {
+    // The pill's button while the box waits for a tick: show the box rather than ask again.
+    if (consent.shown() && !consent.agreed()) {
+      setOpen(true);
+      return;
+    }
     if (!currentSession || !currentSession.http) {
       setOpen(true);
       showResult('Chưa bắt được phiên. Lướt vài video hoặc mở trang cá nhân rồi thử lại.', false);
@@ -365,10 +384,22 @@
       // Let the key reach the background before the session is sent.
       setTimeout(() => {
         chrome.runtime.sendMessage(
-          { type: 'SYNC_TO_GATEWAY', gatewayUrl: stored.savedGatewayUrl || 'https://api.stackvid.dev', apiKey, domain: DOMAIN },
+          { type: 'SYNC_TO_GATEWAY', gatewayUrl: stored.savedGatewayUrl || 'https://api.stackvid.dev', apiKey, domain: DOMAIN, consent: consent.agreed() },
           (res) => {
+            if (res && res.needsConsent) {
+              // A new account: open the card on the box, connect stays off until it is ticked.
+              setOpen(true);
+              consent.ask(res.identifier);
+              $('c-consent').scrollIntoView({ block: 'start', behavior: 'smooth' });
+              $('quick-connect').disabled = false;
+              $('connect-label').textContent = idleLabel();
+              $('result').className = 'result';
+              flash($('quick-connect'), 'Cần đồng ý', false);
+              return;
+            }
+            consent.hide();
             btns.forEach((b) => (b.disabled = false));
-            $('connect-label').textContent = 'Kết nối kênh vào StackVid';
+            $('connect-label').textContent = idleLabel();
             if (res && res.success) {
               const lacks = (res.missing || []).map((m) => MISSING_LABEL[m] || m).join(', ');
               const extra = isTikTok && lacks
@@ -445,6 +476,13 @@
   }
 
   function render(session, missing, beatCheck) {
+    // Another account signed in: the box was about the previous one.
+    const uidOf = (s) => (s && s.http && s.http.params && s.http.params.odinId) || null;
+    if (consent.shown() && uidOf(session) !== uidOf(currentSession)) {
+      consent.hide();
+      $('connect').disabled = false;
+      $('connect-label').textContent = idleLabel();
+    }
     currentSession = session;
     const http = session && session.http;
     const lacks = Array.isArray(missing) ? missing.filter((m) => m !== 'session') : [];
