@@ -60,9 +60,9 @@
 
 ## Nghiên cứu Shopee (v1.4.0)
 
-* Trang **Nghiên cứu Shopee** trên dashboard đọc shopee.vn (chi tiết sản phẩm, đánh giá kèm video, tìm kiếm, bán chạy của shop) **qua chính Chrome của bạn**: Shopee ký mọi request bằng SDK của nó, nên server không tự đọc được.
+* API **`/api/shopee/*`** (thử trên Playground) đọc shopee.vn (chi tiết sản phẩm, đánh giá kèm video, tìm kiếm, bán chạy của shop) **qua chính Chrome của bạn**: Shopee ký mọi request bằng SDK của nó, nên server không tự đọc được.
 * Cần một tab **shopee.vn** đã tải xong trên Chrome có Connect (nên đăng nhập Shopee). Extension không tự mở tab.
-* Extension chỉ chạy nhiệm vụ có chữ ký của server StackVid và chỉ trên `www.tiktok.com` / `shopee.vn`. Trang dashboard chỉ có thể nhắc extension hỏi server ngay (`dashboard-bridge.js`), không ra lệnh được gì khác.
+* Extension chỉ chạy nhiệm vụ có chữ ký của server StackVid và chỉ trên `www.tiktok.com` / `shopee.vn`. Dashboard chỉ có thể nhắc extension hỏi server ngay (`dashboard-bridge.js`), không ra lệnh được gì khác.
 
 ---
 
