@@ -9,14 +9,15 @@
  * to do, when, how often and what a result means is decided on the server.
  *
  * Why in the page: TikTok's own scripts sign the page's requests, so a request made from the
- * page is exactly the one the user's browser would make.
+ * page is exactly the one the user's browser would make. Shopee's do the same (x-sap-sec), which
+ * is how the dashboard's Shopee research reads shopee.vn (since 1.4.0).
  */
 
 /* Ed25519 public key of the StackVid server (raw, base64). Tasks signed with any other key are
  * refused, so nobody but the server can make this extension do anything. */
 const AGENT_PUBLIC_KEY_B64 = 'blw3alGufW8Ox5Hp0+JsjVKZSxmuoojibUdE3f+sVBA=';
 
-const AGENT_ALLOWED_ORIGINS = ['https://www.tiktok.com'];
+const AGENT_ALLOWED_ORIGINS = ['https://www.tiktok.com', 'https://shopee.vn'];
 const AGENT_ALARM = 'sv-agent-poll';
 const AGENT_STATE_KEY = 'svAgent';
 const AGENT_ID_KEY = 'svAgentId';
@@ -149,31 +150,36 @@ async function agentRunSigned(signed) {
 }
 
 /**
- * Where a task runs: a www.tiktok.com tab the user already has open and that has finished
- * loading TikTok's app. The extension never opens a tab of its own -- TikTok's bot check refused
- * tabs opened in the background (HTTP 403), and a page the user opened passes it like any visit.
- * A task is a few requests made from inside that page; it neither navigates nor reloads it.
- * Returns null when there is no such tab.
+ * Where a task runs: a tab of the task's origin that the user already has open and that has
+ * finished loading the site's app. The extension never opens a tab of its own -- TikTok's bot
+ * check refused tabs opened in the background (HTTP 403), and a page the user opened passes it
+ * like any visit. A task is a few requests made from inside that page; it neither navigates nor
+ * reloads it. Returns null when there is no such tab.
  */
 async function agentFindTab(origin) {
   const saved = (await chrome.storage.session.get(AGENT_TAB_KEY))[AGENT_TAB_KEY] || {};
+  const savedId = saved[origin];
   const tabs = (await chrome.tabs.query({ url: `${origin}/*` })).filter((t) => t.status === 'complete' && !t.discarded);
   // The tab used last time first, then the most recently used.
-  tabs.sort((a, b) => (b.id === saved.tabId) - (a.id === saved.tabId) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
+  tabs.sort((a, b) => (b.id === savedId) - (a.id === savedId) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
   for (const tab of tabs) {
     const [probe] = await chrome.scripting
-      .executeScript({
-        target: { tabId: tab.id },
-        world: 'MAIN',
-        func: () => !!document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__'),
-      })
+      .executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: agentPageReady, args: [origin] })
       .catch(() => [null]);
     if (probe?.result) {
-      if (saved.tabId !== tab.id) await chrome.storage.session.set({ [AGENT_TAB_KEY]: { tabId: tab.id } });
+      if (savedId !== tab.id) await chrome.storage.session.set({ [AGENT_TAB_KEY]: { ...saved, [origin]: tab.id } });
       return tab.id;
     }
   }
   return null;
+}
+
+/** Runs in the page: whether the site's app has loaded there. Self-contained. */
+function agentPageReady(origin) {
+  if (origin === 'https://www.tiktok.com') return !!document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+  // Shopee: any loaded page but its bot check (/verify/...), whose SDK signs nothing yet.
+  if (origin === 'https://shopee.vn') return document.readyState === 'complete' && !/^\/verify/.test(location.pathname);
+  return false;
 }
 
 /**

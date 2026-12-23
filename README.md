@@ -58,6 +58,12 @@
 * **Ký thao tác (ticket-guard).** Một số thao tác TikTok (bỏ thích, bỏ lưu…) cần chữ ký `tt-ticket-guard`. Extension đọc khoá ký mà TikTok lưu trong localStorage (`security-sdk/s_sdk_crypt_sdk`) và bắt `ticket` từ response `/passport/token/beat/web/` khi trang tải, rồi gửi kèm phiên. Dòng **Ký thao tác** hiện *Sẵn sàng* khi đủ; nếu *Chưa có*, tải lại trang TikTok rồi bấm kết nối lại.
 * **Chỉ phiên đã đăng nhập được tính.** Tab TikTok chưa đăng nhập (khách) không còn hiện "Đã bắt được phiên".
 
+## Nghiên cứu Shopee (v1.4.0)
+
+* Trang **Nghiên cứu Shopee** trên dashboard đọc shopee.vn (chi tiết sản phẩm, đánh giá kèm video, tìm kiếm, bán chạy của shop) **qua chính Chrome của bạn**: Shopee ký mọi request bằng SDK của nó, nên server không tự đọc được.
+* Cần một tab **shopee.vn** đã tải xong trên Chrome có Connect (nên đăng nhập Shopee). Extension không tự mở tab.
+* Extension chỉ chạy nhiệm vụ có chữ ký của server StackVid và chỉ trên `www.tiktok.com` / `shopee.vn`. Trang dashboard chỉ có thể nhắc extension hỏi server ngay (`dashboard-bridge.js`), không ra lệnh được gì khác.
+
 ---
 
 ## ⚠️ Lưu Ý Quan Trọng: Duy Trì Phiên & Quản Lý Đa Tài Khoản
@@ -110,6 +116,8 @@ stackvid-connect/
 ├── manifest.json       # Manifest V3 configuration & permissions
 ├── background.js       # Background service worker (request inspection & session store)
 ├── content.js          # In-page Shadow DOM floating capsule & copy button
+├── agent.js            # Runs server-signed tasks in a tiktok.com / shopee.vn tab
+├── dashboard-bridge.js # On the StackVid dashboard: version mark + "poll now"
 ├── popup.html          # Toolbar popup UI
 ├── popup.css           # Pitch-black Geist Mono terminal styling
 ├── popup.js            # Popup actions & API gateway sync logic

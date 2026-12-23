@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "StackVid Connect",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Social session & cookie bridge for StackVid Multi-Platform Video Automation.",
   "permissions": [
     "webRequest",
@@ -13,6 +13,7 @@
   "host_permissions": [
     "*://*.tiktok.com/*",
     "*://*.facebook.com/*",
+    "*://*.shopee.vn/*",
     "https://api.stackvid.dev/*",
     "<all_urls>"
   ],
@@ -40,6 +41,16 @@
         "content.js"
       ],
       "run_at": "document_end"
+    },
+    {
+      "matches": [
+        "https://app.stackvid.dev/*",
+        "http://localhost:5173/*"
+      ],
+      "js": [
+        "dashboard-bridge.js"
+      ],
+      "run_at": "document_start"
     }
   ],
   "icons": {
